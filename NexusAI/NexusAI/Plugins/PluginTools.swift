@@ -64,7 +64,7 @@ final class PluginTools {
                         routes[ollamaName] = Route(serverID: snapshot.id, serverName: snapshot.name, toolName: tool.name)
                     }
                 case let .failure(error):
-                    cacheFailure(id: snapshot.id, url: snapshot.url, error: error.localizedDescription)
+                    cacheFailure(id: snapshot.id, url: snapshot.url, error: Self.displayErrorMessage(error.localizedDescription))
                 }
             }
         }
@@ -112,6 +112,96 @@ final class PluginTools {
         toolCache.removeAll()
         clients.removeAll()
         routes.removeAll()
+    }
+
+    // MARK: - URL validation (add/edit server form)
+
+    enum MCPURLValidation: Equatable {
+        case valid(normalized: String)
+        case packageName
+        case invalid(message: String)
+
+        var isValid: Bool {
+            if case .valid = self { return true }
+            return false
+        }
+    }
+
+    static let packageNameHint =
+        "That is a package name. iPhone apps can't run packages, so Nexus connects to MCP servers by URL. "
+        + "Add the package to your MCP hub (servers.json on netcup) and use "
+        + "http://100.90.171.127:8096/servers/<name>/mcp."
+
+    static func normalizeMCPURLInput(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return trimmed }
+        if trimmed.contains("://") { return trimmed }
+        if looksLikeHostPortOrPath(trimmed) {
+            return "http://\(trimmed)"
+        }
+        return trimmed
+    }
+
+    static func validateMCPURL(_ raw: String) -> MCPURLValidation {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return .invalid(message: "Enter an http or https URL with a host.")
+        }
+        if isLikelyPackageName(trimmed) {
+            return .packageName
+        }
+        let normalized = normalizeMCPURLInput(trimmed)
+        guard isHTTPURLWithHost(normalized) else {
+            return .invalid(message: "Enter an http or https URL with a host, for example https://host:port/mcp.")
+        }
+        return .valid(normalized: normalized)
+    }
+
+    static func displayErrorMessage(_ message: String) -> String {
+        var text = message.replacingOccurrences(of: "—", with: "-")
+        let lower = text.lowercased()
+        if lower.contains("unauthorized") || lower.contains("http 401") || text.contains("401") {
+            if !lower.contains("check the token") {
+                text += " Check the token."
+            }
+        } else if lower.contains("can't reach")
+            || lower.contains("unreachable")
+            || lower.contains("could not connect")
+            || lower.contains("network connection")
+            || lower.contains("timed out")
+            || lower.contains("took too long") {
+            if !lower.contains("tailscale") {
+                text += " Is Tailscale on?"
+            }
+        }
+        return text
+    }
+
+    func displayError(_ error: Error) -> String {
+        Self.displayErrorMessage(error.localizedDescription)
+    }
+
+    // MARK: - MCP hub discovery
+
+    struct DiscoveredHubServer: Identifiable, Hashable, Sendable {
+        let name: String
+        let url: String
+        var id: String { name }
+    }
+
+    static func discoverHubServers(baseURL: String, token: String) async throws -> [DiscoveredHubServer] {
+        let base = normalizeHubBase(baseURL)
+        guard let statusURL = URL(string: "\(base)/status") else {
+            throw MCPError.invalidURL
+        }
+
+        var names = try await fetchHubServerNames(statusURL: statusURL, token: token)
+        if names.isEmpty {
+            names = await probeBuiltinHubServers(base: base, token: token)
+        }
+        return names.sorted().map { name in
+            DiscoveredHubServer(name: name, url: "\(base)/servers/\(name)/mcp")
+        }
     }
 
     func status(for server: MCPServer) -> (toolCount: Int?, error: String?) {
@@ -301,6 +391,138 @@ final class PluginTools {
         operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
         try await Self.withListTimeout(seconds: seconds, operation: operation)
+    }
+
+    nonisolated private static func isLikelyPackageName(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.hasPrefix("@") { return true }
+        if !t.contains("://") {
+            if t == "server-memory" { return true }
+            if t.hasPrefix("mcp-server-") { return true }
+            if !looksLikeHostPortOrPath(t) { return true }
+        }
+        return false
+    }
+
+    nonisolated private static func looksLikeHostPortOrPath(_ text: String) -> Bool {
+        if text.contains("/") { return true }
+        if text.contains(":") { return true }
+        if text.contains(".") { return true }
+        if text.lowercased().hasPrefix("localhost") { return true }
+        return false
+    }
+
+    nonisolated private static func isHTTPURLWithHost(_ string: String) -> Bool {
+        guard let url = URL(string: string),
+              let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme),
+              let host = url.host,
+              !host.isEmpty else { return false }
+        return true
+    }
+
+    nonisolated private static func normalizeHubBase(_ raw: String) -> String {
+        var base = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !base.contains("://"), looksLikeHostPortOrPath(base) {
+            base = "http://\(base)"
+        }
+        while base.hasSuffix("/") { base.removeLast() }
+        return base
+    }
+
+    nonisolated private static func fetchHubServerNames(statusURL: URL, token: String) async throws -> [String] {
+        var request = URLRequest(url: statusURL)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 15
+        let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedToken.isEmpty {
+            request.setValue("Bearer \(trimmedToken)", forHTTPHeaderField: "Authorization")
+        }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let http = response as? HTTPURLResponse, http.statusCode == 401 {
+            throw MCPError.unauthorized
+        }
+        guard !data.isEmpty,
+              let json = try? JSONSerialization.jsonObject(with: data) else { return [] }
+        let names = parseHubServerNames(from: json)
+        return Array(names)
+    }
+
+    nonisolated private static func parseHubServerNames(from json: Any) -> Set<String> {
+        var names = Set<String>()
+        guard let root = json as? [String: Any] else { return names }
+        let keys = ["server_instances", "servers", "named_servers"]  // mcp-proxy v0.15 reports server_instances
+        for key in keys {
+            if let dict = root[key] as? [String: Any] {
+                names.formUnion(dict.keys.filter { !$0.isEmpty })
+            }
+            if let array = root[key] as? [Any] {
+                names.formUnion(namesFromHubJSONArray(array))
+            }
+        }
+        return names
+    }
+
+    nonisolated private static func namesFromHubJSONArray(_ array: [Any]) -> [String] {
+        var out: [String] = []
+        for element in array {
+            if let name = element as? String, !name.isEmpty {
+                out.append(name)
+            } else if let obj = element as? [String: Any], let name = obj["name"] as? String, !name.isEmpty {
+                out.append(name)
+            }
+        }
+        return out
+    }
+
+    private static let hubProbeNames = ["memory", "gmail", "google", "simplefin", "fetch", "time"]
+
+    nonisolated private static func probeBuiltinHubServers(base: String, token: String) async -> [String] {
+        await withTaskGroup(of: (String, Bool).self) { group in
+            for name in hubProbeNames {
+                group.addTask {
+                    let endpoint = URL(string: "\(base)/servers/\(name)/mcp")
+                    guard let endpoint else { return (name, false) }
+                    let ok = await hubMCPInitializeSucceeds(endpoint: endpoint, token: token)
+                    return (name, ok)
+                }
+            }
+            var found: [String] = []
+            for await (name, ok) in group where ok {
+                found.append(name)
+            }
+            return found
+        }
+    }
+
+    nonisolated private static func hubMCPInitializeSucceeds(endpoint: URL, token: String) async -> Bool {
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 8
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
+        let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedToken.isEmpty {
+            request.setValue("Bearer \(trimmedToken)", forHTTPHeaderField: "Authorization")
+        }
+        let body: [String: Any] = [
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": [
+                "protocolVersion": "2025-06-18",
+                "capabilities": [:] as [String: Any],
+                "clientInfo": ["name": "Nexus", "version": "1.2"],
+            ],
+        ]
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (_, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else { return false }
+            return http.statusCode == 200
+        } catch {
+            return false
+        }
     }
 }
 

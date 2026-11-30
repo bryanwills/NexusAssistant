@@ -8,6 +8,7 @@ struct PluginsView: View {
     @Query(sort: \MCPServer.createdAt) private var servers: [MCPServer]
 
     @State private var showEditor = false
+    @State private var showHubImport = false
     @State private var editingServer: MCPServer?
     @State private var statusByID: [UUID: ServerRowStatus] = [:]
 
@@ -65,13 +66,22 @@ struct PluginsView: View {
                     Button("Done") { dismiss() }
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        editingServer = nil
-                        showEditor = true
+                    Menu {
+                        Button {
+                            editingServer = nil
+                            showEditor = true
+                        } label: {
+                            Label("Add plugin", systemImage: "plus")
+                        }
+                        Button {
+                            showHubImport = true
+                        } label: {
+                            Label("Import from MCP hub", systemImage: "arrow.down.circle")
+                        }
                     } label: {
                         Image(systemName: "plus")
                     }
-                    .accessibilityLabel("Add plugin server")
+                    .accessibilityLabel("Add or import plugin servers")
                 }
             }
             .sheet(isPresented: $showEditor) {
@@ -82,6 +92,12 @@ struct PluginsView: View {
                         Task { await refreshAllStatuses() }
                     }
                 )
+                .environment(\.palette, palette)
+            }
+            .sheet(isPresented: $showHubImport) {
+                MCPHubImportView(onChange: {
+                    Task { await refreshAllStatuses() }
+                })
                 .environment(\.palette, palette)
             }
             .task(id: servers.map(\.id)) {
@@ -109,13 +125,13 @@ struct PluginsView: View {
             if let count = cached.toolCount {
                 next[server.id] = .ready(count)
             } else if let error = cached.error {
-                next[server.id] = .error(error)
+                next[server.id] = .error(PluginTools.displayErrorMessage(error))
             } else {
                 do {
                     let tools = try await PluginTools.shared.refresh(server: server)
                     next[server.id] = .ready(tools.count)
                 } catch {
-                    next[server.id] = .error(error.localizedDescription)
+                    next[server.id] = .error(PluginTools.shared.displayError(error))
                 }
             }
         }
@@ -178,9 +194,9 @@ private struct ServerRow: View {
                 .foregroundStyle(palette.green)
         case let .error(message):
             Label(message, systemImage: "exclamationmark.triangle")
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(palette.red)
-                .lineLimit(3)
+                .lineLimit(4)
         case .disabled:
             Text("Disabled")
                 .font(.caption2)
@@ -206,6 +222,25 @@ private struct PluginServerEditor: View {
     @State private var testTools: [String]?
     @State private var testError: String?
 
+    private var urlValidation: PluginTools.MCPURLValidation {
+        PluginTools.validateMCPURL(url)
+    }
+
+    private var urlFieldError: String? {
+        switch urlValidation {
+        case .packageName:
+            return PluginTools.packageNameHint
+        case let .invalid(message):
+            return message
+        case .valid:
+            return nil
+        }
+    }
+
+    private var canUseURL: Bool {
+        urlValidation.isValid
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -217,6 +252,11 @@ private struct PluginServerEditor: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .foregroundStyle(palette.text)
+                    if let urlFieldError {
+                        Text(urlFieldError)
+                            .font(.footnote)
+                            .foregroundStyle(palette.red)
+                    }
                     SecureField("Bearer token (optional)", text: $token)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -239,7 +279,7 @@ private struct PluginServerEditor: View {
                             if testing { ProgressView() }
                         }
                     }
-                    .disabled(testing || url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(testing || !canUseURL)
 
                     if let testError {
                         Label(testError, systemImage: "xmark.octagon.fill")
@@ -275,8 +315,7 @@ private struct PluginServerEditor: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }
-                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            || url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !canUseURL)
                 }
             }
             .onAppear(perform: loadFields)
@@ -293,15 +332,14 @@ private struct PluginServerEditor: View {
 
     private func save() {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty, !trimmedURL.isEmpty else { return }
+        guard case let .valid(normalized) = urlValidation, !trimmedName.isEmpty else { return }
 
         if let server {
             server.name = trimmedName
-            server.url = trimmedURL
+            server.url = normalized
             server.authToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         } else {
-            let created = MCPServer(name: trimmedName, url: trimmedURL, authToken: token.trimmingCharacters(in: .whitespacesAndNewlines))
+            let created = MCPServer(name: trimmedName, url: normalized, authToken: token.trimmingCharacters(in: .whitespacesAndNewlines))
             modelContext.insert(created)
         }
         try? modelContext.save()
@@ -315,9 +353,10 @@ private struct PluginServerEditor: View {
         testError = nil
         defer { testing = false }
 
+        guard case let .valid(normalized) = urlValidation else { return }
         let draft = MCPServer(
             name: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Test" : name,
-            url: url,
+            url: normalized,
             authToken: token
         )
         do {
@@ -325,7 +364,7 @@ private struct PluginServerEditor: View {
             testTools = tools.map(\.name).sorted()
             onChange()
         } catch {
-            testError = error.localizedDescription
+            testError = PluginTools.shared.displayError(error)
         }
     }
 }
