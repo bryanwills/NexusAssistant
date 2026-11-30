@@ -8,6 +8,13 @@ struct NexusApp: App {
 
     init() {
         UNUserNotificationCenter.current().delegate = ReminderNotificationDelegate.shared
+        Task {
+            await SupportNotificationSetup.registerCategories()
+            let ctx = AppModelContainer.shared.mainContext
+            await CareService.rescheduleAllReminders(context: ctx)
+            await TimeChimeService.refreshIfEnabled()
+            await CareService.flushSyncQueue()
+        }
     }
 
     var body: some Scene {

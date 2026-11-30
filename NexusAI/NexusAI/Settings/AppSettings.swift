@@ -44,6 +44,19 @@ final class AppSettings {
     var ttsModel: String { didSet { defaults.set(ttsModel, forKey: "ttsModel") } }
     var ttsVoice: String { didSet { defaults.set(ttsVoice, forKey: "ttsVoice") } }
 
+    // ND Support
+    var careRemindersEnabled: Bool { didSet { defaults.set(careRemindersEnabled, forKey: "careRemindersEnabled") } }
+    var waterIntervalMin: Int { didSet { defaults.set(waterIntervalMin, forKey: "waterIntervalMin") } }
+    var foodIntervalMin: Int { didSet { defaults.set(foodIntervalMin, forKey: "foodIntervalMin") } }
+    var bathroomIntervalMin: Int { didSet { defaults.set(bathroomIntervalMin, forKey: "bathroomIntervalMin") } }
+    var breakIntervalMin: Int { didSet { defaults.set(breakIntervalMin, forKey: "breakIntervalMin") } }
+    var quietStart: String { didSet { defaults.set(quietStart, forKey: "quietStart") } }
+    var quietEnd: String { didSet { defaults.set(quietEnd, forKey: "quietEnd") } }
+    var timeChimesEnabled: Bool { didSet { defaults.set(timeChimesEnabled, forKey: "timeChimesEnabled") } }
+    var timeChimeIntervalMin: Int { didSet { defaults.set(timeChimeIntervalMin, forKey: "timeChimeIntervalMin") } }
+    var dashboardURL: String { didSet { defaults.set(dashboardURL, forKey: "dashboardURL") } }
+    var syncCareToDashboard: Bool { didSet { defaults.set(syncCareToDashboard, forKey: "syncCareToDashboard") } }
+
     static let defaultSystemPrompt = "You are Nexus, a helpful, concise personal assistant."
 
     init(defaults: UserDefaults = .standard) {
@@ -70,6 +83,27 @@ final class AppSettings {
         ttsServerURL = defaults.string(forKey: "ttsServerURL") ?? "http://100.73.71.29:8880"
         ttsModel = defaults.string(forKey: "ttsModel") ?? "kokoro"
         ttsVoice = defaults.string(forKey: "ttsVoice") ?? "bm_george"
+        careRemindersEnabled = defaults.object(forKey: "careRemindersEnabled") as? Bool ?? true
+        waterIntervalMin = defaults.object(forKey: "waterIntervalMin") as? Int ?? 75
+        foodIntervalMin = defaults.object(forKey: "foodIntervalMin") as? Int ?? 240
+        bathroomIntervalMin = defaults.object(forKey: "bathroomIntervalMin") as? Int ?? 150
+        breakIntervalMin = defaults.object(forKey: "breakIntervalMin") as? Int ?? 50
+        quietStart = defaults.string(forKey: "quietStart") ?? "22:30"
+        quietEnd = defaults.string(forKey: "quietEnd") ?? "07:30"
+        timeChimesEnabled = defaults.object(forKey: "timeChimesEnabled") as? Bool ?? false
+        timeChimeIntervalMin = defaults.object(forKey: "timeChimeIntervalMin") as? Int ?? 30
+        dashboardURL = defaults.string(forKey: "dashboardURL") ?? "https://netcup-gateway.taild5c0d3.ts.net"
+        syncCareToDashboard = defaults.object(forKey: "syncCareToDashboard") as? Bool ?? true
+    }
+
+    var dashboardBaseURL: URL? {
+        var raw = dashboardURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        while raw.hasSuffix("/") { raw.removeLast() }
+        guard !raw.isEmpty else { return nil }
+        if !raw.contains("://") { raw = "https://" + raw }
+        guard let url = URL(string: raw), let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme), url.host() != nil else { return nil }
+        return url
     }
 
     var baseURL: URL? {
