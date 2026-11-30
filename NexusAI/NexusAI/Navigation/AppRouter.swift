@@ -6,6 +6,7 @@ enum AppAction: Equatable {
     case startVoice
     case openTasks
     case openMemory
+    case openToday
     case openSettings
 }
 
@@ -23,6 +24,7 @@ final class AppRouter {
         case "voice": pendingAction = .startVoice
         case "tasks": pendingAction = .openTasks
         case "memory": pendingAction = .openMemory
+        case "today": pendingAction = .openToday
         case "settings": pendingAction = .openSettings
         default: pendingAction = .newChat
         }

@@ -7,6 +7,7 @@ struct ChatView: View {
     let onNewChat: () -> Void
     var onVoiceStarted: () -> Void = {}
     var onOpenSettings: () -> Void = {}
+    var onOpenToday: () -> Void = {}
 
     @Environment(\.modelContext) private var context
     @State private var viewModel: ChatViewModel?
@@ -19,7 +20,8 @@ struct ChatView: View {
                     startVoice: startVoice,
                     onNewChat: onNewChat,
                     onVoiceStarted: onVoiceStarted,
-                    onOpenSettings: onOpenSettings
+                    onOpenSettings: onOpenSettings,
+                    onOpenToday: onOpenToday
                 )
             } else {
                 Color.clear
@@ -43,6 +45,7 @@ private struct ChatScreen: View {
     let onNewChat: () -> Void
     let onVoiceStarted: () -> Void
     let onOpenSettings: () -> Void
+    let onOpenToday: () -> Void
 
     @Environment(\.palette) private var palette
     @Environment(AppSettings.self) private var settings
@@ -116,6 +119,8 @@ private struct ChatScreen: View {
         .toolbar {
             ToolbarItem(placement: .principal) { modelMenu }
             ToolbarItemGroup(placement: .topBarTrailing) {
+                Button(action: onOpenToday) { Image(systemName: "sun.max") }
+                    .accessibilityLabel("Today")
                 Button { showVoice = true } label: { Image(systemName: "waveform") }
                     .accessibilityLabel("Conversation mode")
                     .disabled(viewModel.isStreaming)

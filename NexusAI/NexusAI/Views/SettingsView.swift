@@ -151,6 +151,9 @@ struct SettingsView: View {
                 WebSearchSettingsSection()
                     .listRowBackground(palette.mantle)
 
+                SupportSettingsSection()
+                    .listRowBackground(palette.mantle)
+
                 Section {
                     Button { showImport = true } label: {
                         Label("Import from Claude", systemImage: "square.and.arrow.down")

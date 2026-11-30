@@ -6,6 +6,7 @@ struct ConversationListView: View {
     let onNewChat: () -> Void
     let onOpenTasks: () -> Void
     let onOpenMemory: () -> Void
+    let onOpenToday: () -> Void
 
     @Environment(\.palette) private var palette
     @Environment(\.modelContext) private var context
@@ -25,6 +26,7 @@ struct ConversationListView: View {
                 Section {
                     shortcutRow("Tasks", systemImage: "checklist", color: palette.green, badge: openTaskCount, action: onOpenTasks)
                     shortcutRow("Memory", systemImage: "brain", color: palette.mauve, badge: nil, action: onOpenMemory)
+                    shortcutRow("Today", systemImage: "sun.max.fill", color: palette.peach, badge: nil, action: onOpenToday)
                 }
             }
             ForEach(sections, id: \.title) { section in

@@ -4,6 +4,7 @@ import SwiftData
 struct RootView: View {
     @Environment(\.palette) private var palette
     @Environment(AppSettings.self) private var settings
+    @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
     @State private var router = AppRouter.shared
     @State private var selection: Conversation?
@@ -11,6 +12,7 @@ struct RootView: View {
     @State private var voiceConversationID: UUID?
     @State private var showTasks = false
     @State private var showMemory = false
+    @State private var showToday = false
     @State private var showSettings = false
 
     var body: some View {
@@ -19,7 +21,8 @@ struct RootView: View {
                 selection: $selection,
                 onNewChat: { newChat() },
                 onOpenTasks: { showTasks = true },
-                onOpenMemory: { showMemory = true }
+                onOpenMemory: { showMemory = true },
+                onOpenToday: { showToday = true }
             )
         } detail: {
             NavigationStack {
@@ -29,7 +32,8 @@ struct RootView: View {
                         startVoice: voiceConversationID == conversation.id,
                         onNewChat: { newChat() },
                         onVoiceStarted: { voiceConversationID = nil },
-                        onOpenSettings: { showSettings = true }
+                        onOpenSettings: { showSettings = true },
+                        onOpenToday: { showToday = true }
                     )
                     .id(conversation.id)
                 } else {
@@ -39,6 +43,7 @@ struct RootView: View {
         }
         .sheet(isPresented: $showTasks) { TasksView() }
         .sheet(isPresented: $showMemory) { MemoryView() }
+        .sheet(isPresented: $showToday) { TodayView() }
         .sheet(isPresented: $showSettings) { SettingsView() }
         .onAppear {
             if selection == nil { newChat() }
@@ -54,7 +59,15 @@ struct RootView: View {
             if enabled { WakeWordListener.shared.resumeIfEnabled() } else { WakeWordListener.shared.stop() }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { WakeWordListener.shared.resumeIfEnabled() }
+            if phase == .active {
+                WakeWordListener.shared.resumeIfEnabled()
+                Task {
+                    let ctx = modelContext
+                    await TimeChimeService.refreshIfEnabled()
+                    await CareService.rescheduleAllReminders(context: ctx)
+                    await CareService.flushSyncQueue()
+                }
+            }
         }
     }
 
@@ -71,6 +84,8 @@ struct RootView: View {
             showTasks = true
         case .openMemory:
             showMemory = true
+        case .openToday:
+            showToday = true
         case .openSettings:
             showTasks = false
             showMemory = false
