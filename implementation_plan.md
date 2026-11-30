@@ -1,0 +1,71 @@
+# Nexus implementation plan
+
+Living roadmap for the Nexus iOS app. Update the status markers and the log at the bottom whenever work lands.
+
+**Constraints:** local AI only (Ollama on ai-nuc, no paid APIs); always-dark Catppuccin UI; approval before any agent takes external action.
+
+Status key: `[x]` done and verified, `[~]` built but not yet verified on a real iPhone, `[ ]` not started.
+
+---
+
+## Phase 1: Core chat (v1.0)
+
+- [x] Ollama client: streaming `/api/chat`, model list, version check, friendly Tailscale errors
+- [x] Conversations persisted with SwiftData, auto titles, pinning, model picker per chat
+- [x] Markdown rendering and photo attachments
+- [x] Catppuccin Mocha / Macchiato / Frappé, always dark
+- [x] ATS fix for plain-HTTP Tailscale IPs (`NSAllowsArbitraryLoads` only)
+
+## Phase 2: Voice, tasks, Siri (v1.1)
+
+- [~] Conversation mode: unlimited length, configurable silence timeout, barge-in, exit phrases
+- [~] "Hey Nexus" wake phrase (foreground and background audio)
+- [~] Siri Shortcuts: Talk to Nexus, Ask Nexus, Add a task in Nexus
+- [x] Tasks with due-date reminders and tool calling (verified: "Buy milk tomorrow 9am")
+- [x] Memory with tool calling
+
+## Phase 3: Abilities (v1.2)
+
+- [x] Web search via SearXNG on ai-nuc `:8888`, DuckDuckGo fallback, page reader with price detection (verified: PS5 Pro price)
+- [x] Location: current place, nearby search, directions, weather via Open-Meteo (verified in simulator)
+- [~] Calendar read/create, calculator, past-chat search
+- [x] Explicit "remember that..." capture plus optional automatic memory learning (verified)
+- [~] Skills with five built-ins and Claude `SKILL.md` import
+- [~] Plugins: MCP Streamable HTTP client with timeouts and failure caching
+- [x] Claude export import: zip reader, conversations, memories, projects (verified with a sample export)
+- [x] Default model moved to `qwen3.5:9b` (tools + vision + thinking); thinking off by default for speed
+
+## Phase 4: Voice quality and polish (v1.2, build 3)
+
+- [x] Kokoro neural TTS on ai-nuc `:8880` (CPU) via `server/kokoro/docker-compose.yml` (verified: bm_george, bm_lewis, bm_fable)
+- [~] Sentence-streamed speech with prefetch, server voice picker, iPhone voice quality labels
+- [x] Settings gear on the chat screen, `nexus://settings` deep link
+- [~] Photos in conversation mode (camera and library), vision capability check (model vision verified via API)
+- [x] Markdown: tables, task lists, links, strikethrough, code blocks with highlighting and Copy (verified in simulator)
+
+## Phase 5: Buzz agent swarm integration (next)
+
+Depends on the swarm plan in `office-plan`: `docs/infrastructure/stacks/buzz/implementation_plan.md`.
+
+- [ ] MCP server on Tailscale that wraps `buzz-cli` (`start_project`, `project_status`, `list_overnight_results`)
+- [ ] Add it in Nexus: Settings > Plugins
+- [ ] Built-in skill "project-starter": turn a spoken idea into a project brief and post it to Buzz for the chief-of-staff agent
+- [ ] Morning briefing includes overnight agent results (extend the `daily-briefing` skill)
+- [ ] Push or ntfy notification when an agent posts a plan that needs approval
+
+## Phase 6: Hardening
+
+- [ ] Real-device test pass: conversation mode, barge-in, wake word, Siri, camera, library picker, Kokoro
+- [ ] Unit tests: Markdown parser, Claude import parser, MCP SSE parsing, date parsing
+- [ ] UI test runner on a physical device (the Xcode 27 simulator runner hangs)
+- [ ] TestFlight build with a unique App Store name
+- [ ] Move deprecated MapKit/CoreLocation calls (`placemark`, `CLGeocoder`) to the iOS 26+ APIs
+
+## Known issues
+
+- The UI test runner hangs on the Xcode 27 simulator; tests were done with a CLI harness and simulator screenshots.
+- `NexusAI/` also contains a local-only git repository created by Xcode (one commit, no remote). This outer repository is the source of truth.
+
+## Log
+
+- 2026-11-29: v1.2 (build 3). Abilities, skills, plugins, Claude import, Kokoro voice, streamed speech, Markdown/code rendering, photos in conversation mode, Settings gear. Repository documented and committed in grouped commits.
