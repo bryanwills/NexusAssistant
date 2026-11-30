@@ -29,5 +29,25 @@ struct NexusShortcuts: AppShortcutsProvider {
             shortTitle: "Add Task",
             systemImageName: "checklist"
         )
+        AppShortcut(
+            intent: LogCareIntent(),
+            phrases: [
+                "Log water in \(.applicationName)",
+                "Log food in \(.applicationName)",
+                "Log a break in \(.applicationName)",
+                "Log care in \(.applicationName)",
+            ],
+            shortTitle: "Log Care",
+            systemImageName: "heart.fill"
+        )
+        AppShortcut(
+            intent: StartFocusIntent(),
+            phrases: [
+                "Start focus in \(.applicationName)",
+                "Begin focus in \(.applicationName)",
+            ],
+            shortTitle: "Start Focus",
+            systemImageName: "timer"
+        )
     }
 }

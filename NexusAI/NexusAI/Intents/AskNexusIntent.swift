@@ -46,6 +46,7 @@ struct AskNexusIntent: AppIntent {
 enum NexusIntentFailure: Swift.Error, CustomLocalizedStringResourceConvertible {
     case emptyQuestion
     case missingTaskTitle
+    case missingFocusSubject
     case serverUnreachable(String?)
 
     var localizedStringResource: LocalizedStringResource {
@@ -54,6 +55,8 @@ enum NexusIntentFailure: Swift.Error, CustomLocalizedStringResourceConvertible {
             return "Please say what you want to ask Nexus."
         case .missingTaskTitle:
             return "Please say what task you want to add."
+        case .missingFocusSubject:
+            return "Please say what you want to focus on."
         case .serverUnreachable(let detail):
             if let detail, !detail.isEmpty {
                 return LocalizedStringResource(stringLiteral: detail)
