@@ -16,6 +16,7 @@ struct ToolRegistry {
       + LocationTools.definitions
       + WebTools.definitions
       + UtilityTools.definitions
+      + SupportTools.definitions
       + SkillTools.definitions
       + (await PluginTools.shared.definitions(context: context))
   }
@@ -108,6 +109,7 @@ struct ToolRegistry {
     if LocationTools.handles(name) { return await LocationTools.execute(name: name, arguments: args) }
     if WebTools.handles(name) { return await WebTools.execute(name: name, arguments: args) }
     if UtilityTools.handles(name) { return await UtilityTools.execute(name: name, arguments: args, context: context) }
+    if SupportTools.handles(name) { return await SupportTools.execute(name: name, arguments: args, context: context) }
     if SkillTools.handles(name) { return await SkillTools.execute(name: name, arguments: args, context: context) }
     if PluginTools.shared.handles(name) {
       return await PluginTools.shared.execute(name: name, arguments: args, context: context)

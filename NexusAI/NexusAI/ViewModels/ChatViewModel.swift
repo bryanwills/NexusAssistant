@@ -113,11 +113,28 @@ final class ChatViewModel {
             - Reminders and to-dos: add_task / list_tasks / complete_task. Calendar: list_calendar_events / create_calendar_event.
             - Durable facts about the user (preferences, people, work, places): remember. Earlier conversations: search_past_chats.
             - Math: calculate.
+            - Wellbeing: log_care, get_care_status, start_focus, stop_focus, get_focus_status.
             After using tools, answer directly and briefly with the result.
             """
             if let skills = SkillTools.systemPromptSection(context: context) {
                 prompt += "\n\n" + skills
             }
+        }
+        let due = CareService.dueItems(settings: settings, context: context)
+        if let worst = due.max(by: { $0.minutesOverdue < $1.minutesOverdue }) {
+            let friendly = worst.type.label.lowercased()
+            let timing: String
+            if let last = CareService.lastEvent(for: worst.type, context: context) {
+                let mins = Int(Date().timeIntervalSince(last.at) / 60)
+                timing = mins >= 60 ? "\(mins / 60)h since the user last logged \(friendly)" : "\(mins)m since the user last logged \(friendly)"
+            } else {
+                timing = "the user has not logged \(friendly) yet"
+            }
+            prompt += "\n\nWellbeing context: \(timing.capitalized); mention it kindly once if relevant."
+        }
+        if let session = FocusService.activeSession(context: context),
+           let line = FocusService.wellbeingLine(session: session) {
+            prompt += "\n\(line)"
         }
         return prompt
     }
