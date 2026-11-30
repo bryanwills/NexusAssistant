@@ -61,7 +61,7 @@ struct ImportView: View {
             }
             .background(palette.base)
             .scrollContentBackground(.hidden)
-            .navigationTitle("Import from Claude")
+            .navigationTitle("Import chats")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -70,8 +70,8 @@ struct ImportView: View {
             }
             .fileImporter(
                 isPresented: $showFileImporter,
-                allowedContentTypes: [.zip, .json],
-                allowsMultipleSelection: false
+                allowedContentTypes: [.zip, .json, .folder],
+                allowsMultipleSelection: true
             ) { result in
                 handleFileImport(result)
             }
@@ -87,10 +87,10 @@ struct ImportView: View {
                 .foregroundStyle(palette.text)
 
             VStack(alignment: .leading, spacing: 8) {
-                stepRow(1, "On claude.ai, open Settings → Privacy.")
-                stepRow(2, "Tap Export data and confirm the request.")
-                stepRow(3, "Open the email on your iPhone and download the .zip.")
-                stepRow(4, "Save the export to Files, then choose it below.")
+                stepRow(1, "On claude.ai, open Settings → Privacy and tap Export data.")
+                stepRow(2, "Download everything from the email. Claude may split it into several .zip files.")
+                stepRow(3, "Save them to Files, then choose all of them below. An unzipped folder works too.")
+                stepRow(4, "ChatGPT exports (conversations.json) work the same way.")
             }
             .font(.subheadline)
             .foregroundStyle(palette.subtext0)
@@ -118,7 +118,7 @@ struct ImportView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Import memories")
                         .foregroundStyle(palette.text)
-                    Text("Adds facts from memories.json when present.")
+                    Text("Adds facts from Claude's memory files when present.")
                         .font(.caption)
                         .foregroundStyle(palette.subtext0)
                 }
@@ -149,7 +149,7 @@ struct ImportView: View {
         Button {
             showFileImporter = true
         } label: {
-            Label("Choose export file…", systemImage: "folder")
+            Label("Choose export files…", systemImage: "folder")
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 14)
         }
@@ -176,13 +176,29 @@ struct ImportView: View {
 
     private func summarySection(_ summary: ImportSummary) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Import complete")
+            Text(summary.nothingChanged ? "Already up to date" : "Import complete")
                 .font(.headline)
                 .foregroundStyle(palette.text)
-            summaryRow("Conversations", value: summary.conversationsImported, skipped: summary.conversationsSkipped)
+            summaryRow("New chats", value: summary.conversationsImported, skipped: summary.conversationsSkipped)
+            if summary.conversationsUpdated > 0 {
+                summaryRow("Updated chats", value: summary.conversationsUpdated)
+            }
             summaryRow("Messages", value: summary.messagesImported)
             summaryRow("Memories", value: summary.memoriesImported)
             summaryRow("Skills", value: summary.skillsImported)
+
+            if !summary.filesRead.isEmpty {
+                Text("Read: " + summary.filesRead.joined(separator: ", "))
+                    .font(.caption)
+                    .foregroundStyle(palette.subtext0)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(summary.warnings, id: \.self) { warning in
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(palette.peach)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -196,7 +212,7 @@ struct ImportView: View {
                 .foregroundStyle(palette.subtext0)
             Spacer()
             if skipped > 0 {
-                Text("\(value) (\(skipped) skipped)")
+                Text("\(value) (\(skipped) unchanged)")
                     .foregroundStyle(palette.text)
             } else {
                 Text("\(value)")
@@ -279,71 +295,45 @@ struct ImportView: View {
         case let .failure(error):
             errorMessage = error.localizedDescription
         case let .success(urls):
-            guard let url = urls.first else { return }
-            importExport(from: url)
+            guard !urls.isEmpty else { return }
+            importExport(from: urls)
         }
     }
 
-    private func importExport(from url: URL) {
+    private func importExport(from urls: [URL]) {
         errorMessage = nil
         summary = nil
         memoryCandidates = []
         selectedMemories = []
         isWorking = true
         progress = 0
-        statusMessage = "Reading file…"
+        statusMessage = "Opening export…"
 
-        let fileName = url.lastPathComponent
-        let accessed = url.startAccessingSecurityScopedResource()
+        let accessed = urls.filter { $0.startAccessingSecurityScopedResource() }
+        let options = ImportOptions(importMemories: importMemories, importProjectsAsSkills: importProjectsAsSkills)
 
         Task {
             defer {
-                if accessed { url.stopAccessingSecurityScopedResource() }
+                for url in accessed { url.stopAccessingSecurityScopedResource() }
             }
-
-            let fileData: Data
             do {
-                fileData = try Data(contentsOf: url)
-            } catch {
-                await MainActor.run {
-                    isWorking = false
-                    errorMessage = error.localizedDescription
-                }
-                return
-            }
-
-            let export: ClaudeExport
-            do {
-                export = try await Task.detached {
-                    try ClaudeImporter.parse(fileData: fileData, fileName: fileName)
-                }.value
-            } catch {
-                await MainActor.run {
-                    isWorking = false
-                    errorMessage = error.localizedDescription
-                }
-                return
-            }
-
-            await MainActor.run { statusMessage = "Saving \(export.conversations.count) conversations…" }
-
-            let importSummary = await ClaudeImporter.save(
-                export,
-                into: modelContext,
-                importMemories: importMemories,
-                importProjectsAsSkills: importProjectsAsSkills,
-                progress: { value in
-                    Task { @MainActor in
+                let result = try await ClaudeImporter.importExport(
+                    from: urls,
+                    into: modelContext,
+                    options: options,
+                    progress: { value, message in
                         progress = value
+                        if !message.isEmpty { statusMessage = message }
                     }
-                }
-            )
-
-            await MainActor.run {
+                )
                 isWorking = false
                 progress = 1
                 statusMessage = ""
-                summary = importSummary
+                summary = result
+            } catch {
+                isWorking = false
+                statusMessage = ""
+                errorMessage = error.localizedDescription
             }
         }
     }

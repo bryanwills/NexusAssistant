@@ -9,6 +9,10 @@ final class Conversation {
     var updatedAt: Date = Date()
     var model: String = ""
     var isPinned: Bool = false
+    /// ID from a Claude or ChatGPT export, so re-importing updates this chat instead of duplicating it.
+    var sourceID: String? = nil
+    /// The export's own last-updated time for this chat when it was imported.
+    var sourceUpdatedAt: Date? = nil
     @Relationship(deleteRule: .cascade, inverse: \Message.conversation) var messages: [Message] = []
 
     init(title: String = "New chat", model: String) {

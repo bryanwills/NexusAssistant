@@ -16,7 +16,7 @@ Always dark, themed with Catppuccin (Mocha, Macchiato, Frappé).
 | Memory | "Remember that..." saves instantly; optional automatic learning from conversations |
 | Skills | Reusable instructions the model loads on demand; imports Claude `SKILL.md` files; five built in |
 | Plugins | Any MCP server (Streamable HTTP) reachable from the phone, e.g. over Tailscale |
-| Import | Claude data export (.zip): conversations, memories, projects as skills, plus "learn about me" memory extraction |
+| Import | Claude or ChatGPT data export: pick every zip part, a loose `conversations.json`, or the unzipped folder. Streams big files, re-imports without duplicates, brings in memories and (optionally) projects as skills, plus "learn about me" memory extraction |
 
 ## Requirements
 
@@ -41,13 +41,14 @@ NexusAI/                 the app (SwiftUI, SwiftData)
     ViewModels/          chat loop, tool loop, memory capture
     Tools/ Skills/ Plugins/   abilities exposed to the model
     Voice/               speech recognition, TTS queue, conversation mode
-    Import/              Claude export reader (zip + JSON)
+    Import/              Claude / ChatGPT export reader (split zips, folders, streaming JSON)
     Intents/             Siri / Shortcuts
     Views/ Theme/        UI and Catppuccin palette
   docs/                  design notes (DESIGN.md, DESIGN-v2.md)
 server/kokoro/           docker compose for the neural voice server
 implementation_plan.md   roadmap and status
 NexusAssistant/          first prototype (kept for history, not built)
+scripts/                 test-import-parsing.sh runs the import parser tests in Docker, no Xcode needed
 ```
 
 ## Privacy
