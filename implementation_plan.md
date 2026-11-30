@@ -53,6 +53,20 @@ Depends on the swarm plan in `office-plan`: `docs/infrastructure/stacks/buzz/imp
 - [ ] Morning briefing includes overnight agent results (extend the `daily-briefing` skill)
 - [ ] Push or ntfy notification when an agent posts a plan that needs approval
 
+## Phase 5b: Neurodivergent support (v1.3)
+
+Built for time blindness, hyperfocus and forgetting body needs. Gentle, non-judgmental copy.
+
+- [~] Care log (water, food, bathroom, break, meds) with interval reminders, quiet hours, Done / Snooze 15m notification actions
+- [~] Focus sessions with time budgets: nudges at 50/90/100% and every 15 min of overrun (Extend 15 / Stop)
+- [~] Optional time chimes every N minutes ("It's 2:30. 40 minutes on X so far")
+- [~] Today screen (sun icon): clock, day-left bar, focus ring, care grid, minutes per subject, dashboard summary, Brief me
+- [~] Assistant tools (log_care, get_care_status, start_focus, stop_focus, get_focus_status) and a wellbeing line in the system prompt when care is overdue
+- [~] Siri: "Log water in Nexus", "Start focus in Nexus"
+- [x] Care and focus sync to the command center (`https://netcup-gateway.taild5c0d3.ts.net`, Tailscale only); verified POST /api/care
+- [ ] Live Activity / Dynamic Island focus timer (needs a Widget Extension target added in Xcode)
+- [ ] Raspberry Pi wall screen (`office-plan/docs/infrastructure/stacks/command-center/raspberry-pi-wall.md`)
+
 ## Phase 6: Hardening
 
 - [ ] Real-device test pass: conversation mode, barge-in, wake word, Siri, camera, library picker, Kokoro
@@ -67,5 +81,7 @@ Depends on the swarm plan in `office-plan`: `docs/infrastructure/stacks/buzz/imp
 - `NexusAI/` also contains a local-only git repository created by Xcode (one commit, no remote). This outer repository is the source of truth.
 
 ## Log
+
+- 2026-11-30: v1.3 work. MCP hub import and URL validation; ND support (care, focus, chimes, Today, Siri); command center dashboard live on netcup.
 
 - 2026-11-29: v1.2 (build 3). Abilities, skills, plugins, Claude import, Kokoro voice, streamed speech, Markdown/code rendering, photos in conversation mode, Settings gear. Repository documented and committed in grouped commits.
