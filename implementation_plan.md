@@ -78,7 +78,7 @@ Built for time blindness, hyperfocus and forgetting body needs. Gentle, non-judg
 ## Known issues
 
 - The UI test runner hangs on the Xcode 27 simulator; tests were done with a CLI harness and simulator screenshots.
-- `NexusAI/` also contains a local-only git repository created by Xcode (one commit, no remote). This outer repository is the source of truth.
+- Xcode's local-only inner repository (`NexusAI/.git`, one auto commit) was moved to `~/code/llc/nexus/NexusAI-inner-git-backup` on 2026-11-29 so the app files could be tracked here. This repository is the source of truth.
 
 ## Log
 
