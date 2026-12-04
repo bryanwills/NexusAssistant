@@ -20,25 +20,24 @@ enum TaskReminderScheduler {
         content.sound = .default
         content.userInfo = ["kind": SupportNotificationKind.task]
 
-        let components = Calendar.current.dateComponents(
-            [.year, .month, .day, .hour, .minute],
-            from: due
-        )
-        let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
         let id = UUID().uuidString
         task.notificationID = id
-        let request = UNNotificationRequest(identifier: id, content: content, trigger: trigger)
 
         Task {
             // Prompts only the first time; later calls return the stored decision.
-            guard await requestAuthorization() else { return }
-            try? await UNUserNotificationCenter.current().add(request)
+            await NotificationGate.schedule(
+                id: id,
+                kind: SupportNotificationKind.task,
+                content: content,
+                fire: due,
+                priority: .needsYou
+            )
         }
     }
 
     static func cancel(_ task: TaskItem) {
         guard let id = task.notificationID else { return }
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
+        NotificationGate.cancel(ids: [id])
         task.notificationID = nil
     }
 }
@@ -85,18 +84,30 @@ final class ReminderNotificationDelegate: NSObject, UNUserNotificationCenterDele
 
     @MainActor
     private func handleCareResponse(action: String, userInfo: [AnyHashable: Any]) async {
-        guard let raw = userInfo["careType"] as? String, let type = CareType.from(raw) else {
-            if action == UNNotificationDefaultActionIdentifier {
-                AppRouter.shared.pendingAction = .openToday
-            }
-            return
-        }
         let context = AppModelContainer.shared.mainContext
+
+        let types: [CareType]
+        if let raws = userInfo["careTypes"] as? [String] {
+            types = raws.compactMap { CareType.from($0) }
+        } else if let raw = userInfo["careType"] as? String, let single = CareType.from(raw) {
+            types = [single]
+        } else {
+            types = []
+        }
+
         switch action {
         case SupportNotificationIDs.careDone:
-            CareService.log(type: type, source: "nexus", context: context)
+            if types.isEmpty {
+                for type in CareType.nudgeTypes {
+                    CareService.log(type: type, source: "nexus", context: context)
+                }
+            } else {
+                for type in types {
+                    CareService.log(type: type, source: "nexus", context: context)
+                }
+            }
         case SupportNotificationIDs.careSnooze:
-            await CareService.snooze(type: type)
+            await CareService.snoozeNudge(minutes: 60)
         case UNNotificationDefaultActionIdentifier:
             AppRouter.shared.pendingAction = .openToday
         default:
@@ -116,14 +127,7 @@ final class ReminderNotificationDelegate: NSObject, UNUserNotificationCenterDele
         case UNNotificationDefaultActionIdentifier:
             AppRouter.shared.pendingAction = .openToday
         default:
-            let isOverrun = userInfo["isOverrun"] as? Bool ?? false
-            if isOverrun,
-               let idStr = userInfo["sessionID"] as? String,
-               let id = UUID(uuidString: idStr),
-               let sessions = try? context.fetch(FetchDescriptor<FocusSession>()),
-               let session = sessions.first(where: { $0.id == id }) {
-                await FocusService.handleOverrunTick(session: session)
-            }
+            break
         }
     }
 }

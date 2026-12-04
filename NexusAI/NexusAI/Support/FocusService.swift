@@ -88,7 +88,15 @@ enum FocusService {
 
     // MARK: - Notifications
 
-    private static func milestoneIDs(for session: FocusSession) -> [String] {
+    private static func endID(for session: FocusSession) -> String {
+        "nexus-focus-\(session.id.uuidString)-end"
+    }
+
+    private static func followID(for session: FocusSession) -> String {
+        "nexus-focus-\(session.id.uuidString)-follow"
+    }
+
+    private static func legacyMilestoneIDs(for session: FocusSession) -> [String] {
         let base = session.id.uuidString
         return [
             "nexus-focus-\(base)-50",
@@ -102,53 +110,54 @@ enum FocusService {
     }
 
     static func cancelMilestones(for session: FocusSession) {
-        var ids = milestoneIDs(for: session)
+        var ids = legacyMilestoneIDs(for: session)
+        ids.append(endID(for: session))
+        ids.append(followID(for: session))
         ids.append(overrunPrefix(for: session) + "0")
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
+        NotificationGate.cancel(ids: ids)
         UNUserNotificationCenter.current().getPendingNotificationRequests { requests in
             let prefix = overrunPrefix(for: session)
             let overrun = requests.map(\.identifier).filter { $0.hasPrefix(prefix) }
-            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: overrun)
+            if !overrun.isEmpty {
+                NotificationGate.cancel(ids: overrun)
+            }
         }
     }
 
     static func scheduleMilestones(for session: FocusSession) async {
         _ = await CareService.requestAuthorizationIfNeeded()
         cancelMilestones(for: session)
-        let budget = TimeInterval(session.budgetMinutes * 60)
-        let milestones: [(String, Double, String)] = [
-            ("50", 0.5, "Halfway through your \(session.budgetMinutes) minute plan on \(session.subject)."),
-            ("90", 0.9, "Almost there on \(session.subject). About \(Int(Double(session.budgetMinutes) * 0.1)) minutes left."),
-            ("100", 1.0, "You planned \(session.budgetMinutes) minutes on \(session.subject). Want to wrap up?"),
-        ]
-        for (tag, fraction, body) in milestones {
-            let fire = session.startedAt.addingTimeInterval(budget * fraction)
-            guard fire > Date() else { continue }
-            await scheduleFocusNotification(
-                id: "nexus-focus-\(session.id.uuidString)-\(tag)",
-                session: session,
-                fire: fire,
-                title: "Focus check-in",
-                body: body
-            )
-        }
-        let overrun = session.startedAt.addingTimeInterval(budget + 15 * 60)
-        if overrun > Date() {
-            let elapsed = Int(Date().timeIntervalSince(session.startedAt) / 60)
-            let body = overrunBody(subject: session.subject, budget: session.budgetMinutes, elapsed: max(session.budgetMinutes + 15, elapsed))
-            await scheduleFocusNotification(
-                id: overrunPrefix(for: session) + "0",
-                session: session,
-                fire: overrun,
-                title: "Focus gentle nudge",
-                body: body,
-                isOverrun: true
-            )
-        }
-    }
 
-    private static func overrunBody(subject: String, budget: Int, elapsed: Int) -> String {
-        "You planned \(budget) minutes on \(subject). It's been \(elapsed). Want to wrap up or extend 15?"
+        let settings = AppSettings.shared
+        let budget = TimeInterval(session.budgetMinutes * 60)
+        let endFire = session.startedAt.addingTimeInterval(budget)
+
+        if settings.focusEndAlert, endFire > Date() {
+            let body = "Planned \(session.budgetMinutes) minutes on \(session.subject) are done. Wrap up or extend 15?"
+            await scheduleFocusNotification(
+                id: endID(for: session),
+                session: session,
+                fire: endFire,
+                title: "Focus block complete",
+                body: body,
+                priority: .needsYou
+            )
+        }
+
+        if settings.focusFollowUp {
+            let followFire = endFire.addingTimeInterval(30 * 60)
+            if followFire > Date() {
+                let body = "Over the planned time on \(session.subject). Extend or stop whenever you're ready."
+                await scheduleFocusNotification(
+                    id: followID(for: session),
+                    session: session,
+                    fire: followFire,
+                    title: "Focus block",
+                    body: body,
+                    priority: .deferrable
+                )
+            }
+        }
     }
 
     private static func scheduleFocusNotification(
@@ -157,7 +166,7 @@ enum FocusService {
         fire: Date,
         title: String,
         body: String,
-        isOverrun: Bool = false
+        priority: NotificationPriority
     ) async {
         let content = UNMutableNotificationContent()
         content.title = title
@@ -167,28 +176,13 @@ enum FocusService {
         content.userInfo = [
             "kind": SupportNotificationKind.focus,
             "sessionID": session.id.uuidString,
-            "isOverrun": isOverrun,
         ]
-        let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
-        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
-        let request = UNNotificationRequest(identifier: id, content: content, trigger: trigger)
-        try? await UNUserNotificationCenter.current().add(request)
-    }
-
-    @MainActor
-    static func handleOverrunTick(session: FocusSession) async {
-        guard session.endedAt == nil else { return }
-        let elapsed = session.elapsedMinutes
-        let body = overrunBody(subject: session.subject, budget: session.budgetMinutes, elapsed: elapsed)
-        let fire = Date().addingTimeInterval(15 * 60)
-        let stamp = Int(fire.timeIntervalSince1970)
-        await scheduleFocusNotification(
-            id: overrunPrefix(for: session) + "\(stamp)",
-            session: session,
+        _ = await NotificationGate.schedule(
+            id: id,
+            kind: SupportNotificationKind.focus,
+            content: content,
             fire: fire,
-            title: "Focus gentle nudge",
-            body: body,
-            isOverrun: true
+            priority: priority
         )
     }
 

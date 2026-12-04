@@ -25,13 +25,25 @@ enum CareType: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    func intervalMinutes(settings: AppSettings) -> Int {
+    static let nudgeTypes: [CareType] = [.water, .food, .bathroom, .break]
+
+    func intervalMinutes(settings: AppSettings) -> Int? {
         switch self {
         case .water: settings.waterIntervalMin
         case .food: settings.foodIntervalMin
         case .bathroom: settings.bathroomIntervalMin
         case .break: settings.breakIntervalMin
-        case .meds: settings.breakIntervalMin
+        case .meds: nil
+        }
+    }
+
+    var maintenanceLabel: String {
+        switch self {
+        case .water: "fluids"
+        case .food: "fuel"
+        case .bathroom: "a pit stop"
+        case .break: "a short cooldown"
+        case .meds: "meds"
         }
     }
 

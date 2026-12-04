@@ -180,23 +180,31 @@ struct TodayView: View {
                 .foregroundStyle(palette.text)
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
                 ForEach(CareType.allCases) { type in
-                    let last = lastMap[type]
-                    let minutesSince = last.map { Int(now.timeIntervalSince($0) / 60) }
-                    let interval = type.intervalMinutes(settings: settings)
-                    let status = CareService.statusColor(minutesSince: minutesSince, interval: interval, palette: palette)
-                    CareButton(
-                        type: type,
-                        age: CareService.relativeAge(since: last, now: now),
-                        color: status.color
-                    ) {
-                        CareService.log(type: type, context: modelContext)
-                        if settings.hapticsEnabled { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-                    }
+                    careGridButton(type: type, lastMap: lastMap, settings: settings)
                 }
             }
         }
         .padding()
         .background(palette.mantle, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func careGridButton(type: CareType, lastMap: [CareType: Date], settings: AppSettings) -> some View {
+        let last = lastMap[type]
+        let minutesSince = last.map { Int(now.timeIntervalSince($0) / 60) }
+        let color: Color
+        if let interval = type.intervalMinutes(settings: settings) {
+            color = CareService.statusColor(minutesSince: minutesSince, interval: interval, palette: palette).color
+        } else {
+            color = palette.overlay1
+        }
+        return CareButton(
+            type: type,
+            age: CareService.relativeAge(since: last, now: now),
+            color: color
+        ) {
+            CareService.log(type: type, context: modelContext)
+            if settings.hapticsEnabled { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+        }
     }
 
     // MARK: - Dashboard

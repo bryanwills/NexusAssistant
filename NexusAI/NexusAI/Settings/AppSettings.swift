@@ -54,6 +54,12 @@ final class AppSettings {
     var quietEnd: String { didSet { defaults.set(quietEnd, forKey: "quietEnd") } }
     var timeChimesEnabled: Bool { didSet { defaults.set(timeChimesEnabled, forKey: "timeChimesEnabled") } }
     var timeChimeIntervalMin: Int { didSet { defaults.set(timeChimeIntervalMin, forKey: "timeChimeIntervalMin") } }
+    var careNudgeIntervalMin: Int { didSet { defaults.set(careNudgeIntervalMin, forKey: "careNudgeIntervalMin") } }
+    var careNudgeSound: Bool { didSet { defaults.set(careNudgeSound, forKey: "careNudgeSound") } }
+    var dailyNotificationLimit: Int { didSet { defaults.set(dailyNotificationLimit, forKey: "dailyNotificationLimit") } }
+    var minNotificationGapMin: Int { didSet { defaults.set(minNotificationGapMin, forKey: "minNotificationGapMin") } }
+    var focusEndAlert: Bool { didSet { defaults.set(focusEndAlert, forKey: "focusEndAlert") } }
+    var focusFollowUp: Bool { didSet { defaults.set(focusFollowUp, forKey: "focusFollowUp") } }
     var dashboardURL: String { didSet { defaults.set(dashboardURL, forKey: "dashboardURL") } }
     var syncCareToDashboard: Bool { didSet { defaults.set(syncCareToDashboard, forKey: "syncCareToDashboard") } }
 
@@ -91,7 +97,13 @@ final class AppSettings {
         quietStart = defaults.string(forKey: "quietStart") ?? "22:30"
         quietEnd = defaults.string(forKey: "quietEnd") ?? "07:30"
         timeChimesEnabled = defaults.object(forKey: "timeChimesEnabled") as? Bool ?? false
-        timeChimeIntervalMin = defaults.object(forKey: "timeChimeIntervalMin") as? Int ?? 30
+        timeChimeIntervalMin = defaults.object(forKey: "timeChimeIntervalMin") as? Int ?? 60
+        careNudgeIntervalMin = defaults.object(forKey: "careNudgeIntervalMin") as? Int ?? 180
+        careNudgeSound = defaults.object(forKey: "careNudgeSound") as? Bool ?? false
+        dailyNotificationLimit = defaults.object(forKey: "dailyNotificationLimit") as? Int ?? 6
+        minNotificationGapMin = defaults.object(forKey: "minNotificationGapMin") as? Int ?? 45
+        focusEndAlert = defaults.object(forKey: "focusEndAlert") as? Bool ?? true
+        focusFollowUp = defaults.object(forKey: "focusFollowUp") as? Bool ?? false
         dashboardURL = defaults.string(forKey: "dashboardURL") ?? "https://netcup-gateway.taild5c0d3.ts.net"
         syncCareToDashboard = defaults.object(forKey: "syncCareToDashboard") as? Bool ?? true
     }

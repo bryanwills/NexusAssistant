@@ -10,7 +10,14 @@ struct CareDueItem: Sendable {
 }
 
 enum CareService {
-    private static func reminderID(for type: CareType) -> String { "nexus-care-\(type.rawValue)" }
+    static let nudgeID = "nexus-care-nudge"
+    private static let nudgeKind = "care"
+
+    private static var legacyReminderIDs: [String] {
+        CareType.allCases.flatMap { type in
+            ["nexus-care-\(type.rawValue)", "nexus-care-\(type.rawValue)-snooze"]
+        }
+    }
 
     // MARK: - Logging
 
@@ -28,7 +35,7 @@ enum CareService {
         if AppSettings.shared.syncCareToDashboard {
             Task { await postCare(type: type, at: at, source: source) }
         }
-        Task { await rescheduleReminder(for: type, context: context) }
+        Task { await rescheduleAllReminders(context: context) }
     }
 
     // MARK: - Status
@@ -63,7 +70,7 @@ enum CareService {
         }
         var due: [CareDueItem] = []
         for type in CareType.allCases {
-            let interval = type.intervalMinutes(settings: settings)
+            guard let interval = type.intervalMinutes(settings: settings) else { continue }
             let last = lastEvent(for: type, context: context)?.at
             let elapsed: Int
             if let last {
@@ -162,68 +169,136 @@ enum CareService {
 
     @MainActor
     static func rescheduleAllReminders(context: ModelContext) async {
+        NotificationGate.cancel(ids: legacyReminderIDs)
+
         guard AppSettings.shared.careRemindersEnabled else {
-            cancelAllReminders()
+            NotificationGate.cancel(ids: [nudgeID])
             return
         }
         _ = await requestAuthorizationIfNeeded()
-        for type in CareType.allCases {
-            await rescheduleReminder(for: type, context: context)
+
+        let settings = AppSettings.shared
+        let now = Date()
+
+        let lastNudge = NotificationGate.lastFire(kind: nudgeKind)
+        let spacingFloor: Date
+        if let lastNudge {
+            spacingFloor = lastNudge.addingTimeInterval(TimeInterval(settings.careNudgeIntervalMin * 60))
+        } else {
+            // First nudge ever: keep an already planned one so reopening the app does not keep pushing it.
+            spacingFloor = NotificationGate.nextFire(kind: nudgeKind) ?? now.addingTimeInterval(20 * 60)
         }
+
+        var earliestDue = now
+        var anyDue = false
+        for type in CareType.nudgeTypes {
+            guard let interval = type.intervalMinutes(settings: settings) else { continue }
+            let lastAt = lastEvent(for: type, context: context)?.at
+            let dueAt: Date
+            if let lastAt {
+                dueAt = lastAt.addingTimeInterval(TimeInterval(interval * 60))
+            } else {
+                dueAt = now
+            }
+            if !anyDue || dueAt < earliestDue {
+                earliestDue = dueAt
+            }
+            anyDue = true
+        }
+
+        guard anyDue else { return }
+
+        let candidate = max(spacingFloor, earliestDue)
+
+        var dueTypes: [CareType] = []
+        for type in CareType.nudgeTypes {
+            guard let interval = type.intervalMinutes(settings: settings) else { continue }
+            let lastAt = lastEvent(for: type, context: context)?.at
+            let dueAt: Date
+            if let lastAt {
+                dueAt = lastAt.addingTimeInterval(TimeInterval(interval * 60))
+            } else {
+                dueAt = now
+            }
+            if dueAt <= candidate {
+                dueTypes.append(type)
+            }
+        }
+
+        if dueTypes.isEmpty { return }
+
+        let list = naturalList(dueTypes.map(\.maintenanceLabel))
+        let content = UNMutableNotificationContent()
+        content.title = "Maintenance check"
+        content.body = nudgeBody(list: list, at: candidate)
+        content.categoryIdentifier = SupportNotificationIDs.careCategory
+        content.sound = settings.careNudgeSound ? .default : nil
+        content.interruptionLevel = .active
+        content.userInfo = [
+            "kind": SupportNotificationKind.care,
+            "careTypes": dueTypes.map(\.rawValue),
+        ]
+
+        NotificationGate.cancel(ids: [nudgeID])
+        _ = await NotificationGate.schedule(
+            id: nudgeID,
+            kind: nudgeKind,
+            content: content,
+            fire: candidate,
+            priority: .deferrable
+        )
     }
 
     static func cancelAllReminders() {
-        let ids = CareType.allCases.map { reminderID(for: $0) }
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
+        NotificationGate.cancel(ids: [nudgeID] + legacyReminderIDs)
     }
 
-    @MainActor
-    static func rescheduleReminder(for type: CareType, context: ModelContext) async {
-        guard AppSettings.shared.careRemindersEnabled else { return }
+    static func snoozeNudge(minutes: Int = 60) async {
         let settings = AppSettings.shared
-        let id = reminderID(for: type)
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
-
-        let interval = type.intervalMinutes(settings: settings)
-        let last = lastEvent(for: type, context: context)?.at ?? Date.distantPast
-        var fire = last.addingTimeInterval(TimeInterval(interval * 60))
-        fire = QuietHours.nextWakingDate(after: fire, quietStart: settings.quietStart, quietEnd: settings.quietEnd)
-        if fire <= Date() {
-            fire = QuietHours.nextWakingDate(after: Date().addingTimeInterval(60), quietStart: settings.quietStart, quietEnd: settings.quietEnd)
-        }
-
         let content = UNMutableNotificationContent()
-        content.title = type.label
-        content.body = gentleDueMessage(type: type, overdueMinutes: 0)
+        content.title = "Maintenance check"
+        content.body = "Quick systems check when you have a moment."
         content.categoryIdentifier = SupportNotificationIDs.careCategory
-        content.sound = .default
+        content.sound = settings.careNudgeSound ? .default : nil
+        content.interruptionLevel = .active
         content.userInfo = [
             "kind": SupportNotificationKind.care,
-            "careType": type.rawValue,
-        ]
-
-        let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
-        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
-        let request = UNNotificationRequest(identifier: id, content: content, trigger: trigger)
-        try? await UNUserNotificationCenter.current().add(request)
-    }
-
-    static func snooze(type: CareType, minutes: Int = 15) async {
-        let id = reminderID(for: type) + "-snooze"
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
-        let content = UNMutableNotificationContent()
-        content.title = type.label
-        content.body = gentleDueMessage(type: type, overdueMinutes: 0)
-        content.categoryIdentifier = SupportNotificationIDs.careCategory
-        content.sound = .default
-        content.userInfo = [
-            "kind": SupportNotificationKind.care,
-            "careType": type.rawValue,
+            "careTypes": CareType.nudgeTypes.map(\.rawValue),
         ]
         let fire = Date().addingTimeInterval(TimeInterval(minutes * 60))
-        let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
-        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
-        let request = UNNotificationRequest(identifier: id, content: content, trigger: trigger)
-        try? await UNUserNotificationCenter.current().add(request)
+        NotificationGate.cancel(ids: [nudgeID])
+        _ = await NotificationGate.schedule(
+            id: nudgeID,
+            kind: nudgeKind,
+            content: content,
+            fire: fire,
+            priority: .deferrable
+        )
+    }
+
+    // MARK: - Copy helpers
+
+    private static func naturalList(_ items: [String]) -> String {
+        switch items.count {
+        case 0: return ""
+        case 1: return items[0]
+        case 2: return "\(items[0]) and \(items[1])"
+        default:
+            let head = items.dropLast().joined(separator: ", ")
+            return "\(head) and \(items.last!)"
+        }
+    }
+
+    private static func nudgeBody(list: String, at: Date) -> String {
+        let hour = Calendar.current.component(.hour, from: at)
+        let templateIndex = hour % 3
+        switch templateIndex {
+        case 0:
+            return "Routine maintenance window: \(list). Top up whatever is low at your next natural pause."
+        case 1:
+            return "Quick systems check: \(list). Handle what you need, skip what you don't."
+        default:
+            return "Scheduled upkeep: \(list). No rush, whenever you reach a good stopping point."
+        }
     }
 }

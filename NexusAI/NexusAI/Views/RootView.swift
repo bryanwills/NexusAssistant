@@ -63,8 +63,8 @@ struct RootView: View {
                 WakeWordListener.shared.resumeIfEnabled()
                 Task {
                     let ctx = modelContext
-                    await TimeChimeService.refreshIfEnabled()
                     await CareService.rescheduleAllReminders(context: ctx)
+                    await TimeChimeService.refreshIfEnabled()
                     await CareService.flushSyncQueue()
                 }
             }

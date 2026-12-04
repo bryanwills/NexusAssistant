@@ -27,7 +27,7 @@ enum SupportNotificationSetup {
         )
         let careSnooze = UNNotificationAction(
             identifier: SupportNotificationIDs.careSnooze,
-            title: "Snooze 15m",
+            title: "Later (1h)",
             options: []
         )
         let careCategory = UNNotificationCategory(
