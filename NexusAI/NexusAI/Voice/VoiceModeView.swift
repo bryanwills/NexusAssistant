@@ -41,11 +41,6 @@ struct VoiceModeView: View {
     var isListening: Bool { self == .listening }
   }
 
-  private let exitPhrases: Set<String> = [
-    "stop", "goodbye", "bye", "thats all", "that is all", "end conversation",
-    "ok stop", "okay stop", "goodbye nexus", "bye nexus", "thanks nexus thats all",
-  ]
-
   var body: some View {
     ZStack {
       palette.crust.ignoresSafeArea()
@@ -408,7 +403,9 @@ struct VoiceModeView: View {
       if !micMuted { recognizer.resume() }
       return
     }
-    if exitPhrases.contains(normalized) {
+    // Continuous conversation: keep listening after every reply until one of these is said
+    // ("that's all", "goodbye", "I'm done", "okay thanks, that's it") or the user closes voice mode.
+    if VoiceExitPhrases.isExit(text) {
       onClose()
       return
     }

@@ -19,6 +19,7 @@ final class SpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
     @ObservationIgnored private var playbackGeneration = UUID()
     @ObservationIgnored private var drainTask: Task<Void, Never>?
     @ObservationIgnored private var systemWatchdogTask: Task<Void, Never>?
+    @ObservationIgnored private var playerWatchdogTask: Task<Void, Never>?
 
     @ObservationIgnored private var currentUtterance: AVSpeechUtterance?
     @ObservationIgnored private var systemSpeakContinuation: CheckedContinuation<Void, Never>?
@@ -81,6 +82,8 @@ final class SpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
         drainTask = nil
         systemWatchdogTask?.cancel()
         systemWatchdogTask = nil
+        playerWatchdogTask?.cancel()
+        playerWatchdogTask = nil
         resumeAllWaiters()
     }
 
@@ -305,6 +308,16 @@ final class SpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
                     lastServerError = lastServerError ?? "Playback failed to start"
                     serverPlayFailed = true
                     finishServerPlayback(successful: false)
+                    return
+                }
+                // If the finish callback never comes (an audio interruption, a route change),
+                // don't wait forever: voice mode only starts listening again once speech ends.
+                playerWatchdogTask?.cancel()
+                playerWatchdogTask = Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(max(player.duration, Double(sentence.count) * 0.08) + 2))
+                    guard !Task.isCancelled, playbackGeneration == generation, audioPlayer === player else { return }
+                    player.stop()
+                    finishServerPlayback(successful: true)
                 }
             }
             if serverPlayFailed, playbackGeneration == generation {
@@ -327,6 +340,8 @@ final class SpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
     }
 
     private func finishServerPlayback(successful: Bool) {
+        playerWatchdogTask?.cancel()
+        playerWatchdogTask = nil
         audioPlayer = nil
         playerSpeakContinuation?.resume()
         playerSpeakContinuation = nil

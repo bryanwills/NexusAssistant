@@ -4,6 +4,13 @@ import os
 import Speech
 
 /// Continuous speech-to-text with silence-based utterance segmentation.
+///
+/// Voice mode pauses recognition while Nexus speaks and resumes it after. Playing a reply can
+/// stop the audio engine (an audio route or configuration change, which AVSpeechSynthesizer is
+/// known to trigger) or leave the session in a playback-only state. If nothing restarts the mic,
+/// the first answer works and every follow-up is never heard. So `resume()` re-arms the session
+/// and engine, stale recognition callbacks are ignored, and a watchdog restarts the engine if
+/// audio stops arriving while we are supposed to be listening.
 @Observable
 final class SpeechRecognizer {
     var transcript = ""
@@ -25,6 +32,18 @@ final class SpeechRecognizer {
     @ObservationIgnored private var awaitingResume = false
     @ObservationIgnored private var lastHeard = Date.distantPast
     @ObservationIgnored private var restartTask: Task<Void, Never>?
+    /// Bumped whenever the current recognition request is replaced or abandoned, so late
+    /// callbacks from a cancelled request can't inject old words or trigger extra restarts.
+    @ObservationIgnored private var requestGeneration = 0
+    /// Set when the audio route or engine configuration changed; the engine is rebuilt on next use.
+    @ObservationIgnored private var engineNeedsRestart = false
+    @ObservationIgnored private var lastEngineStart = Date.distantPast
+    @ObservationIgnored private var sessionObservers: [NSObjectProtocol] = []
+    /// When the mic tap last delivered audio. Written on the audio thread.
+    @ObservationIgnored private nonisolated let lastBufferAt = OSAllocatedUnfairLock<Date>(initialState: .distantPast)
+
+    /// How long the tap may go without delivering audio before the engine is restarted.
+    private static let audioStallTimeout: TimeInterval = 2.0
 
     init(locale: Locale = .current) {
         recognizer = SFSpeechRecognizer(locale: locale)
@@ -52,16 +71,20 @@ final class SpeechRecognizer {
         self.onUtterance = onUtterance
         try configureSession()
         try startEngine()
-        beginRecognitionRequest()
+        observeAudioSession()
         isListening = true
+        beginRecognitionRequest()
         error = nil
     }
 
     func pause() {
         isPaused = true
         awaitingResume = true
+        requestGeneration += 1
         silenceTask?.cancel()
         silenceTask = nil
+        restartTask?.cancel()
+        restartTask = nil
         recognitionTask?.cancel()
         recognitionTask = nil
         endActiveRequest()
@@ -76,10 +99,14 @@ final class SpeechRecognizer {
         partial = ""
         transcript = ""
         lastHeard = Date()
+        // Re-arm the mic: speaking the reply may have stopped the engine or changed the session.
+        ensureAudioRunning()
         beginRecognitionRequest()
     }
 
     func stop() {
+        requestGeneration += 1
+        removeSessionObservers()
         silenceTask?.cancel()
         silenceTask = nil
         restartTask?.cancel()
@@ -101,6 +128,7 @@ final class SpeechRecognizer {
     // MARK: - Audio session & engine
 
     private func configureSession() throws {
+        engineNeedsRestart = false
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(
             .playAndRecord,
@@ -111,18 +139,133 @@ final class SpeechRecognizer {
     }
 
     private func startEngine() throws {
+        lastEngineStart = Date()
+        if audioEngine.isRunning {
+            audioEngine.stop()
+        }
         let input = audioEngine.inputNode
-        let format = input.outputFormat(forBus: 0)
         input.removeTap(onBus: 0)
+        // Read the format fresh each time: it changes when the route does (speaker, AirPods, car).
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            throw SpeechRecognizerError.noInput
+        }
         input.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.makeTap(for: self))
         audioEngine.prepare()
         try audioEngine.start()
+        engineNeedsRestart = false
+        lastBufferAt.withLock { $0 = Date() }
+    }
+
+    /// Makes sure the session is in record mode and the engine is running with a live tap.
+    private func ensureAudioRunning() {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            if session.category != .playAndRecord || session.mode != .voiceChat {
+                try configureSession()
+                engineNeedsRestart = true
+            } else {
+                try session.setActive(true, options: .notifyOthersOnDeactivation)
+            }
+            if engineNeedsRestart || !audioEngine.isRunning {
+                try startEngine()
+            }
+        } catch {
+            self.error = "Couldn't restart the microphone: \(error.localizedDescription)"
+        }
+    }
+
+    /// Rebuilds the engine after it stalled, keeping whatever was already heard.
+    private func restartEngineAfterStall() {
+        // Don't thrash: give a fresh start a moment to deliver audio.
+        guard Date().timeIntervalSince(lastEngineStart) > Self.audioStallTimeout else { return }
+        engineNeedsRestart = true
+        ensureAudioRunning()
+        // A request that never got audio may be stuck; start a clean one if nothing was heard yet.
+        if Self.join(committed, partial).isEmpty, !isPaused {
+            beginRecognitionRequest()
+        }
+    }
+
+    // MARK: - Session notifications
+
+    private func observeAudioSession() {
+        removeSessionObservers()
+        let center = NotificationCenter.default
+
+        sessionObservers.append(center.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: audioEngine,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.handleAudioConfigurationChange() }
+        })
+
+        sessionObservers.append(center.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            // Route changes are frequent and usually harmless; just rebuild on the next resume.
+            MainActor.assumeIsolated { self?.markEngineStale() }
+        })
+
+        sessionObservers.append(center.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.handleAudioConfigurationChange() }
+        })
+
+        sessionObservers.append(center.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let ended = raw.flatMap(AVAudioSession.InterruptionType.init(rawValue:)) == .ended
+            MainActor.assumeIsolated { self?.handleInterruption(ended: ended) }
+        })
+    }
+
+    private func removeSessionObservers() {
+        for observer in sessionObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        sessionObservers.removeAll()
+    }
+
+    private func markEngineStale() {
+        guard isListening else { return }
+        engineNeedsRestart = true
+    }
+
+    private func handleAudioConfigurationChange() {
+        guard isListening else { return }
+        engineNeedsRestart = true
+        // While paused (Nexus is speaking) the rebuild waits for resume(), so the reply isn't cut off.
+        // Right after a start, leave it to the stall watchdog so a noisy route can't cause a restart loop.
+        if !isPaused, Date().timeIntervalSince(lastEngineStart) > 1 {
+            ensureAudioRunning()
+        }
+    }
+
+    private func handleInterruption(ended: Bool) {
+        guard isListening else { return }
+        engineNeedsRestart = true
+        if ended, !isPaused {
+            ensureAudioRunning()
+            beginRecognitionRequest()
+        }
     }
 
     // MARK: - Recognition lifecycle
 
     private func beginRecognitionRequest() {
         guard let recognizer, !isPaused else { return }
+        requestGeneration += 1
+        let generation = requestGeneration
         recognitionTask?.cancel()
         recognitionTask = nil
         endActiveRequest()
@@ -142,11 +285,18 @@ final class SpeechRecognizer {
         delivered = false
         lastHeard = Date()
 
-        recognitionTask = recognizer.recognitionTask(with: request, resultHandler: Self.makeResultHandler(for: self))
+        recognitionTask = recognizer.recognitionTask(
+            with: request,
+            resultHandler: Self.makeResultHandler(for: self, generation: generation)
+        )
         scheduleSilenceWatch()
     }
 
-    private func handleRecognition(result: SFSpeechRecognitionResult?, error: Error?) {
+    private func handleRecognition(result: SFSpeechRecognitionResult?, error: Error?, generation: Int) {
+        // Ignore callbacks from a request we already replaced or abandoned (e.g. the one cancelled
+        // when the last utterance was delivered). Without this, its late final result could resend
+        // the previous question or kick off a restart that kills the fresh request.
+        guard generation == requestGeneration else { return }
         if let result {
             let text = result.bestTranscription.formattedString
             if result.isFinal {
@@ -197,6 +347,11 @@ final class SpeechRecognizer {
         silenceTask = Task { @MainActor in
             while !Task.isCancelled, isListening, !isPaused {
                 try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled, isListening, !isPaused else { break }
+                let sinceAudio = Date().timeIntervalSince(lastBufferAt.withLock { $0 })
+                if sinceAudio > Self.audioStallTimeout {
+                    restartEngineAfterStall()
+                }
                 let quiet = Date().timeIntervalSince(lastHeard)
                 let timeout = AppSettings.shared.silenceTimeout
                 if quiet >= timeout {
@@ -212,6 +367,7 @@ final class SpeechRecognizer {
         guard !finalText.isEmpty, !delivered, !isPaused else { return }
         delivered = true
         awaitingResume = true
+        requestGeneration += 1
         silenceTask?.cancel()
         recognitionTask?.cancel()
         recognitionTask = nil
@@ -244,17 +400,21 @@ final class SpeechRecognizer {
     nonisolated private static func makeTap(for owner: SpeechRecognizer) -> AVAudioNodeTapBlock {
         { [weak owner] buffer, _ in
             guard let owner else { return }
+            owner.lastBufferAt.withLock { $0 = Date() }
             owner.requestBox.withLockUnchecked { $0?.append(buffer) }
             let level = rmsLevel(buffer)
             Task { @MainActor in owner.audioLevel = level }
         }
     }
 
-    nonisolated private static func makeResultHandler(for owner: SpeechRecognizer) -> (SFSpeechRecognitionResult?, Error?) -> Void {
+    nonisolated private static func makeResultHandler(
+        for owner: SpeechRecognizer,
+        generation: Int
+    ) -> (SFSpeechRecognitionResult?, Error?) -> Void {
         { [weak owner] result, error in
             guard let owner else { return }
             nonisolated(unsafe) let result = result
-            Task { @MainActor in owner.handleRecognition(result: result, error: error) }
+            Task { @MainActor in owner.handleRecognition(result: result, error: error, generation: generation) }
         }
     }
 
@@ -284,5 +444,12 @@ final class SpeechRecognizer {
 
 enum SpeechRecognizerError: LocalizedError {
     case unavailable
-    var errorDescription: String? { "Speech recognition is not available on this device." }
+    case noInput
+
+    var errorDescription: String? {
+        switch self {
+        case .unavailable: "Speech recognition is not available on this device."
+        case .noInput: "No microphone input is available right now."
+        }
+    }
 }

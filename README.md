@@ -9,7 +9,7 @@ Always dark, themed with Catppuccin (Mocha, Macchiato, Frappé).
 | Area | Features |
 |------|----------|
 | Chat | Streaming replies, Markdown (tables, task lists, links), syntax-highlighted code blocks with Copy, photo attachments (camera or library), model picker, conversation history, auto titles |
-| Conversation mode | Hands-free voice with no time limit, configurable silence timeout, sentence-by-sentence speech while the reply streams, tap to interrupt, photos mid-conversation |
+| Conversation mode | Hands-free voice with no time limit, configurable silence timeout, sentence-by-sentence speech while the reply streams, tap to interrupt, photos mid-conversation. Keeps listening after every reply until you say you're done ("that's all", "goodbye", "I'm done") or close it; the mic re-arms itself after each spoken reply |
 | Voices | iPhone voices (Premium/Enhanced picked automatically) or neural voices from a Kokoro server (`server/kokoro`) |
 | "Hey Nexus" | Wake phrase while the app is open or listening in the background; Siri Shortcuts ("Talk to Nexus", "Ask Nexus", "Add a task in Nexus") otherwise |
 | Abilities (tools) | Web search (SearXNG, DuckDuckGo fallback) and page reading, nearby places, directions, weather, tasks with reminders, calendar, memory, calculator, past-chat search |
